@@ -96,10 +96,12 @@ function toRealtimeLogEntries(events: StructuredDynamicWorkerEvent[]): LogEntry[
 
 class LogWaiter extends RpcTarget {
   private logs: LogEntry[] = [];
+  private delivered = false;
   private resolve: ((logs: LogEntry[]) => void) | undefined;
 
   addLogs(logs: LogEntry[]) {
     this.logs.push(...logs);
+    this.delivered = true;
     if (this.resolve) {
       this.resolve(this.logs);
       this.resolve = undefined;
@@ -107,12 +109,15 @@ class LogWaiter extends RpcTarget {
   }
 
   async getLogs(timeoutMs: number): Promise<LogEntry[]> {
-    if (this.logs.length > 0) {
+    if (this.delivered) {
       return this.logs;
     }
 
     return new Promise<LogEntry[]>((resolve) => {
-      const timeout = setTimeout(() => resolve(this.logs), timeoutMs);
+      const timeout = setTimeout(() => {
+        this.resolve = undefined;
+        resolve(this.logs);
+      }, timeoutMs);
       this.resolve = (logs) => {
         clearTimeout(timeout);
         resolve(logs);
@@ -145,6 +150,10 @@ export class DynamicWorkerTail extends WorkerEntrypoint<never, DynamicWorkerTail
     const logSessionStub = exports.LogSession.getByName(this.ctx.props.workerId);
 
     for (const event of events) {
+      if (!isFetchTraceEvent(event.event)) {
+        continue;
+      }
+
       const structuredEvents: StructuredDynamicWorkerEvent[] = [];
       const requestSummary = toRequestSummary(event, this.ctx.props.workerId);
 
